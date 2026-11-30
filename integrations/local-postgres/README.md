@@ -1,7 +1,7 @@
 # Open Brain — Local Postgres + Node LLM factory
 
 Run Open Brain's MCP memory server on **local Postgres + pgvector**, with a **Node LLM factory**
-(port of `rag_eval_bank/shared/llm_factory`) that routes **Vertex Gemini** and **OpenRouter**
+that routes **Vertex Gemini** and **OpenRouter**
 together via failover/race chains. No Supabase, no Python. Connect it to any MCP client (Claude Code,
 Cursor, Codex…) as a shared memory backend.
 
@@ -24,12 +24,12 @@ AI client ─MCP/http─▶ server.mjs ──▶ Postgres (halfvec(3072), match_
         embed: vertex_ai/gemini-embedding-001 → vertex_proxy/… → openrouter/text-embedding-3-large
 ```
 
-## LLM factory (the port of your Python factory)
+## LLM factory
 
-Same principles: provider string `<scheme>/<model>`, one unified surface (`chat`/`embed`), env-driven.
+Provider string `<scheme>/<model>`, one unified surface (`chat`/`embed`), env-driven.
 Schemes: `vertex_ai` (direct, gcloud ADC), `vertex_proxy` (Raw Connector proxy), `openrouter`.
 
-Beyond the Python original — **run providers in parallel, not one-or-the-other**:
+**Run providers in parallel, not one-or-the-other**:
 - `LLM_CHAT_PROVIDERS`, `LLM_EMBEDDING_PROVIDERS` — comma-separated **chains**.
 - `LLM_ROUTING=failover` (try in order) or `race` (hedge in parallel, first success wins).
 - `EMBEDDING_DIM` is the **single source of truth**: it sizes the DB column, guards every result,
@@ -41,23 +41,38 @@ Files: [llm-factory/index.mjs](llm-factory/index.mjs) (chains/routing/guard),
 [providers/vertexProxy.mjs](llm-factory/providers/vertexProxy.mjs),
 [providers/openrouter.mjs](llm-factory/providers/openrouter.mjs).
 
-## Quickstart (Homebrew Postgres)
+## Prerequisites
+- A working Open Brain setup (this is an alternative backend for it).
+- Node.js 18+.
+- Postgres with pgvector ≥ 0.7 (for `halfvec`), e.g. Homebrew `postgresql@17` + `pgvector`.
+- At least one LLM provider: an OpenRouter API key, and/or a GCP project with Vertex AI
+  (see "GCP prerequisites" below).
 
-```bash
-export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"
-brew services start postgresql@17    # local Postgres 17 + pgvector (autostarts on login)
-createdb openbrain                    # your macOS user is the superuser (trust auth, no password)
-cp .env.example .env                  # an .env already exists here, pre-filled
-npm install
-npm run setup-db                      # applies schema.sql with EMBEDDING_DIM substituted
-npm start                             # http://localhost:8787/
+## Steps (Homebrew Postgres)
 
-npm run smoke                         # protocol + DB checks (no LLM needed)
-node e2e.mjs                          # live capture + search (uses the LLM chains)
-```
+1. Start Postgres and create the database:
+   ```bash
+   export PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH"
+   brew services start postgresql@17
+   createdb openbrain
+   ```
+2. Configure the environment (`.env` is gitignored):
+   ```bash
+   cp .env.example .env
+   ```
+   Set `DATABASE_URL`, a strong `MCP_ACCESS_KEY` (`openssl rand -hex 32`), and your provider chains/keys.
+3. Install dependencies: `npm install`
+4. Apply the schema (substitutes `EMBEDDING_DIM`): `npm run setup-db`
+5. Start the MCP server: `npm start` (serves `http://localhost:8787/`)
+6. Verify: `npm run smoke` (protocol + DB, no LLM needed), then `node e2e.mjs` (live capture + search).
+7. Connect a client (see "Connect a client" below).
 
-`DATABASE_URL` in `.env` points at brew: `postgres://<your-user>@localhost:5432/openbrain`.
-Any other Postgres+pgvector (≥0.7 for halfvec) works too — just change that URL.
+## Expected outcome
+- `npm run smoke` passes all protocol and DB checks.
+- `node e2e.mjs` captures a thought and finds it again via semantic search.
+- Your MCP client lists the 6 Open Brain tools and can capture/search thoughts against local Postgres.
+
+Any other Postgres+pgvector (≥0.7 for halfvec) works too — just change `DATABASE_URL`.
 
 ## Changing the embedding dimension
 `EMBEDDING_DIM` drives everything, but the DB column is fixed-size, so changing it means recreating
@@ -68,24 +83,22 @@ dropdb openbrain && createdb openbrain && npm run setup-db
 ```
 e.g. uniform 1536: `EMBEDDING_DIM=1536`, `LLM_EMBEDDING_PROVIDERS=openrouter/openai/text-embedding-3-small,vertex_ai/gemini-embedding-001`.
 
-## GCP prerequisites for the Vertex path (already enabled on this project)
+## GCP prerequisites for the Vertex path
 Direct Vertex (`vertex_ai/*`) needs, on the project:
-- `gcloud auth application-default login` (ADC) — present.
-- `gcloud services enable aiplatform.googleapis.com --project=<PROJ>` — enabled.
-- `gcloud services enable modelarmor.googleapis.com --project=<PROJ>` — enabled (this project
-  enforces Model Armor; without it Gemini chat 403s).
+- `gcloud auth application-default login` (ADC).
+- `gcloud services enable aiplatform.googleapis.com --project=<PROJ>`.
+- `gcloud services enable modelarmor.googleapis.com --project=<PROJ>` — required if your project
+  enforces Model Armor; without it Gemini chat returns 403.
 
-> The `vertex_proxy` Raw Connector currently returns 404 (that connector looks inactive). Direct
-> Vertex serves the same `gemini-embedding-001`, so it's first in the chain; the proxy link stays as
-> an option for when the connector is live.
+> `vertex_proxy` is optional: point `PROXY_BASE_URL` at your own Vertex proxy if you use one.
+> Direct Vertex serves the same `gemini-embedding-001`, so it is first in the default chain.
 
-## Cloud deployment (prepared, not deployed — local stays on brew)
-Artifacts are ready for a containerized deploy; nothing here runs locally.
+## Containerized deployment (optional)
 - `Dockerfile` — builds the MCP server image (applies schema on start, then serves :8787).
 - `docker-compose.yml` — `db` (Postgres+pgvector) + `app` (the server) together.
 - `.dockerignore` — keeps `.env`, `node_modules`, tests, docs out of the image.
 
-When you're ready to deploy (not now):
+To deploy:
 ```bash
 docker compose up -d --build        # brings up db + app
 ```
@@ -99,7 +112,10 @@ needs no GCP and works as-is.
 claude mcp add --transport http open-brain http://localhost:8787/ \
   --header "x-brain-key: $(grep MCP_ACCESS_KEY .env | cut -d= -f2)"
 ```
-Cursor/Codex/others: DIFFERENCES-AND-PLAN.md §7.3.
+Cursor/Codex/others: [DIFFERENCES-AND-PLAN.md](DIFFERENCES-AND-PLAN.md) §7.3.
+
+This server exposes 6 MCP tools. To keep your client's tool surface lean, see the
+[MCP Tool Audit & Optimization Guide](../../docs/05-tool-audit.md).
 
 ## Files
 | File | Purpose |

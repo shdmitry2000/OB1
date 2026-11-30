@@ -223,7 +223,7 @@ createdb openbrain                  # your OS user is the DB superuser on brew P
 ```
 
 The connection string is `postgres://<your-os-user>@localhost:5432/openbrain` — brew Postgres uses
-your macOS username (`dmitrysh`) as the superuser with local `trust` auth, so **no password**.
+your macOS username (e.g. `alice`) as the superuser with local `trust` auth, so **no password**.
 
 <details><summary>Alternative: Docker (if you'd rather not use the brew service)</summary>
 
@@ -600,7 +600,7 @@ console.log(`Open Brain (local Postgres) MCP server on http://localhost:${PORT}/
 
 ```bash
 # brew Postgres (this machine): OS user as superuser, no password
-DATABASE_URL=postgres://dmitrysh@localhost:5432/openbrain
+DATABASE_URL=postgres://<your-macos-user>@localhost:5432/openbrain
 # Docker path instead: postgres://postgres:openbrain@localhost:5432/openbrain
 OPENROUTER_API_KEY=sk-or-...your-key...
 MCP_ACCESS_KEY=paste-openssl-rand-hex-32-output
